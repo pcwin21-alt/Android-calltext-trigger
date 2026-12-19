@@ -24,6 +24,7 @@ import com.spectacle.calltexttrigger.config.BotTimings
 import com.spectacle.calltexttrigger.core.BotState
 import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
+import com.spectacle.calltexttrigger.core.EventLog
 import com.spectacle.calltexttrigger.core.OverlayBus
 import com.spectacle.calltexttrigger.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -122,10 +123,13 @@ class FloatingPromptService : Service() {
     @SuppressLint("ClickableViewAccessibility")
     private fun showPrompt(call: CallInfo) {
         if (!Settings.canDrawOverlays(this)) {
+            EventLog.add(this, "카드 실패: '다른 앱 위에 표시' 권한 없음 → 알림으로 대체")
             toast("'다른 앱 위에 표시' 권한이 없어 카드를 띄울 수 없습니다.")
+            NotificationHelper.notifyPrompt(this, call)
             return
         }
         if (!BotStateStore.transition(BotState.PROMPT_SHOWN, call)) {
+            EventLog.add(this, "카드 건너뜀: 이미 진행 중(${BotStateStore.state.value})")
             toast("이미 진행 중인 작업이 있습니다.")
             return
         }
@@ -153,10 +157,13 @@ class FloatingPromptService : Service() {
 
         val params = overlayParams(cardWidth(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, dp(96))
         if (!addOverlay(view, params)) {
+            EventLog.add(this, "플로팅 카드 표시 실패 → 알림으로 대체")
             BotStateStore.reset("overlay add failed")
+            NotificationHelper.notifyPrompt(this, call)
             return
         }
         promptView = view
+        EventLog.add(this, "플로팅 카드 표시")
 
         countdownJob?.cancel()
         countdownJob = scope.launch {
@@ -165,7 +172,10 @@ class FloatingPromptService : Service() {
                 countdown.text = "${s}초 뒤 자동으로 닫힘 · 메모를 쓰기 시작하면 멈춥니다"
                 delay(1_000)
             }
-            if (BotStateStore.state.value == BotState.PROMPT_SHOWN) BotStateStore.reset("prompt timeout")
+            if (BotStateStore.state.value == BotState.PROMPT_SHOWN) {
+                EventLog.add(this@FloatingPromptService, "카드 15초 무응답으로 닫힘")
+                BotStateStore.reset("prompt timeout")
+            }
         }
     }
 
@@ -214,6 +224,7 @@ class FloatingPromptService : Service() {
 
     private fun promptTitle(call: CallInfo): String = when {
         call.isTest -> "가장 최근 통화를 전사할까요? (테스트)"
+        call.contactName == CallInfo.UNKNOWN_CONTACT -> "방금 끝난 통화를 전사할까요?"
         call.durationText != null -> "${call.contactName} (${call.durationText}) 통화를 전사할까요?"
         else -> "${call.contactName} 통화를 전사할까요?"
     }

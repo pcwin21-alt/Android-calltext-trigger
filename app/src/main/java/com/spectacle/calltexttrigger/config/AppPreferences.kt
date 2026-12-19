@@ -105,8 +105,10 @@ data class AppSettings(
     val saveFolderUri: Uri?,
     val exportFormat: ExportFormat,
     val keywords: UiKeywords,
-    /** Phase 3: 통화 종료 자동 감지 사용 여부 */
+    /** 통화 종료 자동 감지 사용 여부(기본 켜짐) */
     val monitoringEnabled: Boolean,
+    /** true면 새 통화 녹음 파일이 확인된 통화만 묻는다(기본 꺼짐: 연결된 모든 통화를 묻는다) */
+    val requireRecording: Boolean,
 )
 
 /** 설계안에 고정값으로 정한 타이밍. 기기 테스트 후 조정이 필요하면 여기만 고친다. */
@@ -147,6 +149,8 @@ class AppPreferences private constructor(context: Context) {
 
     fun setMonitoringEnabled(enabled: Boolean) = update { putBoolean(KEY_MONITORING, enabled) }
 
+    fun setRequireRecording(enabled: Boolean) = update { putBoolean(KEY_REQUIRE_RECORDING, enabled) }
+
     private inline fun update(crossinline block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit { block() }
         _state.value = load()
@@ -156,7 +160,8 @@ class AppPreferences private constructor(context: Context) {
         saveFolderUri = prefs.getString(KEY_FOLDER_URI, null)?.toUri(),
         exportFormat = ExportFormat.fromName(prefs.getString(KEY_FORMAT, null)),
         keywords = UiKeywords.fromJson(prefs.getString(KEY_KEYWORDS, null)),
-        monitoringEnabled = prefs.getBoolean(KEY_MONITORING, false),
+        monitoringEnabled = prefs.getBoolean(KEY_MONITORING, true),
+        requireRecording = prefs.getBoolean(KEY_REQUIRE_RECORDING, false),
     )
 
     companion object {
@@ -165,6 +170,7 @@ class AppPreferences private constructor(context: Context) {
         private const val KEY_FORMAT = "export_format"
         private const val KEY_KEYWORDS = "ui_keywords_json"
         private const val KEY_MONITORING = "monitoring_enabled"
+        private const val KEY_REQUIRE_RECORDING = "require_recording"
 
         @Volatile
         private var instance: AppPreferences? = null

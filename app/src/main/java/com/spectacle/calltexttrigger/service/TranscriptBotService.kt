@@ -20,6 +20,7 @@ import com.spectacle.calltexttrigger.core.AutomationException
 import com.spectacle.calltexttrigger.core.BotState
 import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
+import com.spectacle.calltexttrigger.core.EventLog
 import com.spectacle.calltexttrigger.core.FailKind
 import com.spectacle.calltexttrigger.core.OverlayBus
 import com.spectacle.calltexttrigger.core.TranscriptLine
@@ -77,7 +78,7 @@ class TranscriptBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         _connected.value = true
-        Log.i(TAG, "접근성 서비스 연결됨")
+        EventLog.add(this, "접근성 서비스 연결됨")
         stateWatcher?.cancel()
         stateWatcher = scope.launch {
             // [중단] 등으로 IDLE이 되면 진행 중인 자동화를 즉시 멈춘다.
@@ -123,6 +124,7 @@ class TranscriptBotService : AccessibilityService() {
                 NotificationHelper.notifySuccess(this@TranscriptBotService, outcome.export, outcome.lineCount)
                 toast("저장 완료: ${outcome.export.displayName}")
                 BotStateStore.setLastResult("성공: ${outcome.export.displayName} (${outcome.lineCount}줄)")
+                EventLog.add(this@TranscriptBotService, "전사 저장 성공 (${outcome.lineCount}줄)")
                 BotStateStore.reset("done")
             } catch (e: AutomationException) {
                 fail(e)
@@ -235,7 +237,7 @@ class TranscriptBotService : AccessibilityService() {
             advance(BotState.EXPORT_AND_EXIT)
             progress("파일 저장 중")
             guard.cancel() // 이제부터 전화 앱을 떠나는 것은 정상 동작
-            val contact = call?.takeUnless { it.isTest }?.contactName ?: entryName ?: CallInfo.UNKNOWN_CONTACT
+            val contact = call?.takeUnless { it.needsNameFromCallLog }?.contactName ?: entryName ?: CallInfo.UNKNOWN_CONTACT
             val request = ExportRequest(
                 contactName = contact,
                 callTime = call?.callTime ?: LocalDateTime.now(),
@@ -468,6 +470,7 @@ class TranscriptBotService : AccessibilityService() {
         }
         toast(message)
         BotStateStore.setLastResult("실패(${e.kind}): $message")
+        EventLog.add(this, "전사 실패(${e.kind}): $message")
         BotStateStore.reset("failure ${e.kind}")
     }
 

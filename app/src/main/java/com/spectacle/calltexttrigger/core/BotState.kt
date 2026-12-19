@@ -31,6 +31,9 @@ data class CallInfo(
     /** 플로팅 카드에서 사용자가 입력한 메모 */
     val memo: String? = null,
 ) {
+    /** 이름을 모르면 자동화 중 통화 기록 첫 항목에서 읽는다. */
+    val needsNameFromCallLog: Boolean get() = isTest || contactName == UNKNOWN_CONTACT
+
     companion object {
         const val UNKNOWN_CONTACT = "상대방"
 

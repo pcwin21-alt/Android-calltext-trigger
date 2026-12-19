@@ -71,6 +71,7 @@ import com.spectacle.calltexttrigger.config.UiKeywords
 import com.spectacle.calltexttrigger.core.BotState
 import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
+import com.spectacle.calltexttrigger.core.EventLog
 import com.spectacle.calltexttrigger.export.FileExporter
 import com.spectacle.calltexttrigger.service.CallMonitorService
 import com.spectacle.calltexttrigger.service.FloatingPromptService
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        EventLog.load(this)
         CallMonitorService.startIfEnabled(this)
         setContent {
             CallTextTriggerTheme {
@@ -119,12 +121,16 @@ private fun MainScreen() {
     val a11yConnected by TranscriptBotService.connected.collectAsStateWithLifecycle()
     val botState by BotStateStore.state.collectAsStateWithLifecycle()
     val lastResult by BotStateStore.lastResult.collectAsStateWithLifecycle()
+    val monitorRunning by CallMonitorService.running.collectAsStateWithLifecycle()
+    val events by EventLog.lines.collectAsStateWithLifecycle()
     val perms = permsRaw.copy(accessibilityConnected = a11yConnected)
     var folder by remember { mutableStateOf<FolderAccess?>(null) }
 
     fun refresh() {
         permsRaw = PermissionChecker.snapshot(context)
         folder = PermissionChecker.folderAccess(context, prefs.current.saveFolderUri)
+        // 권한을 막 허용하고 돌아온 경우에도 감시가 바로 시작되게 한다(켜져 있을 때만).
+        CallMonitorService.startIfEnabled(context)
     }
 
     fun notify(message: String) {
@@ -238,6 +244,9 @@ private fun MainScreen() {
             item {
                 MonitorSection(
                     enabled = settings.monitoringEnabled,
+                    running = monitorRunning,
+                    requireRecording = settings.requireRecording,
+                    onRequireRecording = prefs::setRequireRecording,
                     ready = perms.phoneState && perms.mediaAudio && perms.notifications,
                     onToggle = { on ->
                         prefs.setMonitoringEnabled(on)
@@ -245,6 +254,10 @@ private fun MainScreen() {
                         notify(if (on) "통화 종료 감지를 켰습니다." else "통화 종료 감지를 껐습니다.")
                     },
                 )
+            }
+
+            item {
+                EventSection(events = events, onClear = { EventLog.clear(context) })
             }
 
             item {
@@ -517,22 +530,48 @@ private fun KeywordSection(
 }
 
 @Composable
-private fun MonitorSection(enabled: Boolean, ready: Boolean, onToggle: (Boolean) -> Unit) {
+private fun MonitorSection(
+    enabled: Boolean,
+    running: Boolean,
+    requireRecording: Boolean,
+    onRequireRecording: (Boolean) -> Unit,
+    ready: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
     SectionCard(
         title = "통화 종료 자동 감지",
-        subtitle = "녹음된 통화가 끝나면 \"전사할까요?\" 카드(메모 입력 가능)를 띄웁니다. " +
-            "화면이 꺼졌거나 잠겨 있으면 알림으로 묻습니다.",
+        subtitle = "연결된 통화가 끝나면 바로 \"전사할까요?\" 카드(메모 입력 가능)를 띄웁니다. " +
+            "화면이 꺼졌거나 잠겨 있으면 알림을 띄우고, 3분 안에 잠금을 풀면 카드를 띄웁니다.",
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (enabled) "켜짐 · 상단 알림이 떠 있는 동안 감지합니다" else "꺼짐",
+                text = when {
+                    !enabled -> "꺼짐"
+                    running -> "✓ 감지 중 · 상단에 '통화 종료 감지 중' 알림이 보여야 합니다"
+                    else -> "켜져 있지만 아직 감지 시작 전입니다(권한 확인)"
+                },
                 style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled && !running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Switch(checked = enabled, onCheckedChange = onToggle, enabled = ready || enabled)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("녹음 파일이 있는 통화만 묻기", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "끄면(기본) 녹음 파일 확인 여부와 상관없이 묻습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = requireRecording, onCheckedChange = onRequireRecording)
         }
         if (!ready) {
             Text(
@@ -540,6 +579,23 @@ private fun MonitorSection(enabled: Boolean, ready: Boolean, onToggle: (Boolean)
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+        }
+    }
+}
+
+@Composable
+private fun EventSection(events: List<String>, onClear: () -> Unit) {
+    SectionCard(
+        title = "감지 기록",
+        subtitle = "통화 감지부터 저장까지 어디서 멈췄는지 보여줍니다(최근 40줄, 최신이 위).",
+    ) {
+        if (events.isEmpty()) {
+            Text("아직 기록이 없습니다.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            events.take(15).forEach { line ->
+                Text(line, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = onClear) { Text("기록 지우기") }
         }
     }
 }
