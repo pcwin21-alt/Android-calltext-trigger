@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 통화 상태(OFFHOOK → IDLE) 감지: TelephonyCallback.CallStateListener 등록에 필요 -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <!-- 최근 통화 녹음(.m4a) 확인. Android 13+는 READ_MEDIA_AUDIO, 12(minSdk 31~32)는 READ_EXTERNAL_STORAGE -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- 플로팅 카드 / 미니 필 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- 잠금화면 폴백 알림, 포그라운드 서비스 알림, 완료/오류 알림 (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- 통화 감시 포그라운드 서비스 (Android 14+는 타입별 권한 필요) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- 삼성 기기의 백그라운드 서비스 종료를 줄이기 위한 배터리 최적화 제외 요청(선택) -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
+
+    <!-- 재부팅·업데이트 후 통화 감시 자동 재시작 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- UI 덤프 헤더에 삼성 전화 앱 버전을 기록하고 실행 인텐트를 찾기 위해 필요 (Android 11+ 패키지 가시성) -->
+    <queries>
+        <package android:name="com.samsung.android.dialer" />
+    </queries>
+
+    <!--
+        참고: BIND_ACCESSIBILITY_SERVICE는 uses-permission으로 요청하는 권한이 아니다.
+        아래 TranscriptBotService의 android:permission 속성으로 선언해
+        "시스템만 이 서비스에 바인드할 수 있다"는 보호 장치로 쓴다.
+    -->
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@android:drawable/sym_action_call"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CallTextTrigger"
+        tools:targetApi="35">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 통화 종료 감지 포그라운드 서비스 -->
+        <service
+            android:name=".service.CallMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="@string/fgs_special_use_subtype" />
+        </service>
+
+        <!-- WindowManager 기반 플로팅 카드 / 진행 중 미니 필 -->
+        <service
+            android:name=".service.FloatingPromptService"
+            android:exported="false" />
+
+        <!-- 삼성 전화 앱 UI 자동화 (접근성 서비스) -->
+        <service
+            android:name=".service.TranscriptBotService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+    </application>
+
+</manifest>

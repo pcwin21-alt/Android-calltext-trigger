@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    packageNames를 일부러 지정하지 않는다.
+    설계안 7-1(사용자 이탈 방어)은 "포그라운드 앱이 삼성 전화 앱이 아닌 다른 앱으로 바뀌었는지"를
+    알아야 하는데, packageNames로 제한하면 다른 앱의 창 전환 이벤트를 받지 못한다.
+    대신 TranscriptBotService에서 BotState가 자동화 단계가 아닐 때는 모든 이벤트를 즉시 버리고,
+    자동화 중에도 패키지 이름만 확인하며 삼성 전화/녹음 앱 외의 화면 내용은 읽지 않는다.
+
+    - flagReportViewIds: 디버그 덤프에서 viewIdResourceName을 보기 위해 필요
+    - flagRetrieveInteractiveWindows: 플로팅 오버레이가 떠 있어도 전화 앱 창을 탐색하기 위해 필요
+    - flagIncludeNotImportantViews: 일부 대화 버블 TextView가 "중요하지 않음"으로 표시되는 경우 대비
+    - canPerformGestures: 버튼 노드가 clickable=false일 때 좌표 탭(dispatchGesture) 폴백용
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.spectacle.calltexttrigger.MainActivity" />
