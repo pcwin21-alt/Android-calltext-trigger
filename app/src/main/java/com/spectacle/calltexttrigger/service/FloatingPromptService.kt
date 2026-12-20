@@ -90,6 +90,8 @@ class FloatingPromptService : Service() {
     }
 
     override fun onDestroy() {
+        // 카드가 사라지는데 상태만 PROMPT_SHOWN으로 남지 않게 한다(다음 통화를 막는 원인).
+        if (BotStateStore.state.value == BotState.PROMPT_SHOWN) BotStateStore.reset("prompt service destroyed")
         removeView(promptView)
         removeView(statusView)
         removeView(dumpView)
@@ -127,6 +129,11 @@ class FloatingPromptService : Service() {
             toast("'다른 앱 위에 표시' 권한이 없어 카드를 띄울 수 없습니다.")
             NotificationHelper.notifyPrompt(this, call)
             return
+        }
+        if (BotStateStore.state.value == BotState.PROMPT_SHOWN && promptView == null) {
+            // 화면에 카드가 없는데 상태만 남아 있으면 정리하고 새로 띄운다.
+            EventLog.add(this, "화면에 없는 이전 카드 상태를 정리")
+            BotStateStore.reset("stale prompt state")
         }
         if (!BotStateStore.transition(BotState.PROMPT_SHOWN, call)) {
             EventLog.add(this, "카드 건너뜀: 이미 진행 중(${BotStateStore.state.value})")

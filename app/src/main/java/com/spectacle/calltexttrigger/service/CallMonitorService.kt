@@ -146,6 +146,7 @@ class CallMonitorService : Service() {
                     return@launch
                 }
             }
+            BotStateStore.clearStaleForNewCall()?.let { EventLog.add(this@CallMonitorService, it) }
             if (BotStateStore.state.value != BotState.IDLE) {
                 EventLog.add(this@CallMonitorService, "다른 작업 진행 중(${BotStateStore.state.value})이라 건너뜀")
                 return@launch
@@ -200,6 +201,7 @@ class CallMonitorService : Service() {
                 return
             }
             if (!isScreenUsable()) return
+            BotStateStore.clearStaleForNewCall()?.let { EventLog.add(this@CallMonitorService, it) }
             if (BotStateStore.state.value != BotState.IDLE) return
             EventLog.add(this@CallMonitorService, "잠금 해제 감지 → 카드 표시")
             // 잠금 해제 애니메이션이 끝난 뒤 띄운다.

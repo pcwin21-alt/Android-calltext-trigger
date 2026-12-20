@@ -14,8 +14,8 @@ android {
         applicationId = "com.spectacle.calltexttrigger"
         minSdk = 31
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 6
+        versionName = "0.3.3"
     }
 
     buildTypes {

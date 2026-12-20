@@ -79,6 +79,30 @@ object BotStateStore {
     var currentCall: CallInfo? = null
         private set
 
+    @Volatile
+    private var stateSince: Long = System.currentTimeMillis()
+
+    /**
+     * 새 통화가 끝났을 때 이전 상태가 남아 있으면 정리한다. 정리했으면 그 이유를 돌려준다.
+     *  - PROMPT_SHOWN: 이전 카드는 새 통화로 대체한다(카드가 사라졌는데 상태만 남은 경우 포함).
+     *  - 자동화 단계: 3분 넘게 머물러 있으면 멈춘 것으로 보고 초기화한다.
+     */
+    @Synchronized
+    fun clearStaleForNewCall(): String? {
+        val state = _state.value
+        val age = System.currentTimeMillis() - stateSince
+        val reason = when {
+            state == BotState.IDLE -> null
+            state == BotState.PROMPT_SHOWN -> "이전 카드(PROMPT_SHOWN)를 새 통화로 대체"
+            age > STALE_MS -> "${state}에 ${age / 1000}초 멈춰 있어 초기화"
+            else -> null
+        }
+        if (reason != null) reset(reason)
+        return reason
+    }
+
+    private const val STALE_MS = 3 * 60 * 1000L
+
     /** 전이에 성공하면 true. */
     @Synchronized
     fun transition(to: BotState, call: CallInfo? = null): Boolean {
@@ -93,6 +117,7 @@ object BotStateStore {
         }
         if (call != null) currentCall = call
         _state.value = to
+        stateSince = System.currentTimeMillis()
         Log.i(TAG, "$from -> $to")
         return true
     }
@@ -116,6 +141,7 @@ object BotStateStore {
         currentCall = null
         _progress.value = ""
         _state.value = BotState.IDLE
+        stateSince = System.currentTimeMillis()
     }
 }
 
