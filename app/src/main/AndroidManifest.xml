@@ -98,6 +98,10 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <receiver
+            android:name=".service.QueueActionReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>

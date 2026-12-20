@@ -30,6 +30,8 @@ data class CallInfo(
     val isTest: Boolean = false,
     /** 플로팅 카드에서 사용자가 입력한 메모 */
     val memo: String? = null,
+    /** 통화가 끝난 시각(System.currentTimeMillis). 대기열에서 "가장 최근 통화"인지 판단할 때 쓴다. */
+    val endedAt: Long? = null,
 ) {
     /** 이름을 모르면 자동화 중 통화 기록 첫 항목에서 읽는다. */
     val needsNameFromCallLog: Boolean get() = isTest || contactName == UNKNOWN_CONTACT
@@ -56,7 +58,8 @@ object BotStateStore {
     private const val TAG = "BotState"
 
     private val allowed: Map<BotState, Set<BotState>> = mapOf(
-        BotState.IDLE to setOf(BotState.PROMPT_SHOWN),
+        // IDLE → OPEN_CALL_LOG: 대기 목록에서 꺼내 바로 실행
+        BotState.IDLE to setOf(BotState.PROMPT_SHOWN, BotState.OPEN_CALL_LOG),
         BotState.PROMPT_SHOWN to setOf(BotState.OPEN_CALL_LOG),
         BotState.OPEN_CALL_LOG to setOf(BotState.TRIGGER_TRANSCRIBE),
         BotState.TRIGGER_TRANSCRIBE to setOf(BotState.WAIT_AND_SCRAPE),

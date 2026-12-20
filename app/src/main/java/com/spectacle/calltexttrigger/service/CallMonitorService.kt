@@ -24,6 +24,7 @@ import com.spectacle.calltexttrigger.core.BotState
 import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
 import com.spectacle.calltexttrigger.core.EventLog
+import com.spectacle.calltexttrigger.core.TranscriptQueue
 import com.spectacle.calltexttrigger.core.RecordingFinder
 import com.spectacle.calltexttrigger.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -123,6 +124,7 @@ class CallMonitorService : Service() {
 
     private fun onCallEnded(callStart: Long) {
         val callEnd = System.currentTimeMillis()
+        TranscriptQueue.markCallEnded(this, callEnd)
         val talkedSec = (callEnd - callStart) / 1000
         EventLog.add(this, "통화 종료 감지 (연결 후 약 ${talkedSec}초)")
         lookupJob?.cancel()
@@ -158,7 +160,7 @@ class CallMonitorService : Service() {
                     durationText = RecordingFinder.formatDuration(callEnd - callStart),
                     audioFileName = null,
                 )
-            present(call)
+            present(call.copy(endedAt = callEnd))
         }
     }
 

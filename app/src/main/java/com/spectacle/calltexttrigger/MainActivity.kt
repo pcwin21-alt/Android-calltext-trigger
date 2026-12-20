@@ -72,6 +72,8 @@ import com.spectacle.calltexttrigger.core.BotState
 import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
 import com.spectacle.calltexttrigger.core.EventLog
+import com.spectacle.calltexttrigger.core.QueueJob
+import com.spectacle.calltexttrigger.core.TranscriptQueue
 import com.spectacle.calltexttrigger.export.FileExporter
 import com.spectacle.calltexttrigger.service.CallMonitorService
 import com.spectacle.calltexttrigger.service.FloatingPromptService
@@ -92,6 +94,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         EventLog.load(this)
+        TranscriptQueue.load(this)
         CallMonitorService.startIfEnabled(this)
         setContent {
             CallTextTriggerTheme {
@@ -126,6 +129,7 @@ private fun MainScreen() {
     val lastResult by BotStateStore.lastResult.collectAsStateWithLifecycle()
     val monitorRunning by CallMonitorService.running.collectAsStateWithLifecycle()
     val events by EventLog.lines.collectAsStateWithLifecycle()
+    val queue by TranscriptQueue.jobs.collectAsStateWithLifecycle()
     val perms = permsRaw.copy(accessibilityConnected = a11yConnected)
     var folder by remember { mutableStateOf<FolderAccess?>(null) }
 
@@ -196,6 +200,18 @@ private fun MainScreen() {
 
             item {
                 EventSection(events = events, onClear = { EventLog.clear(context) })
+            }
+
+            item {
+                QueueSection(
+                    jobs = queue,
+                    onRemove = { id -> TranscriptQueue.remove(context, id) },
+                    onNow = {
+                        val bot = TranscriptBotService.instance
+                        if (bot == null) notify("접근성 서비스가 꺼져 있습니다.") else bot.processNow()
+                    },
+                    onClear = { TranscriptQueue.clear(context) },
+                )
             }
 
             item {
@@ -604,6 +620,51 @@ private fun EventSection(events: List<String>, onClear: () -> Unit) {
 }
 
 @Composable
+private fun QueueSection(
+    jobs: List<QueueJob>,
+    onRemove: (String) -> Unit,
+    onNow: () -> Unit,
+    onClear: () -> Unit,
+) {
+    SectionCard(
+        title = "전사 대기 (${jobs.size}건)",
+        subtitle = "[예]를 누른 통화는 여기 쌓였다가, 화면이 켜져 있고 5초 이상 폰을 만지거나 움직이지 않을 때 " +
+            "3초 카운트다운 후 처리됩니다. 카운트다운·처리 중에 화면을 만지면 바로 멈추고 나중에 다시 합니다.",
+    ) {
+        if (jobs.isEmpty()) {
+            Text("대기 중인 통화가 없습니다.", style = MaterialTheme.typography.bodySmall)
+            return@SectionCard
+        }
+        val timeFmt = remember { DateTimeFormatter.ofPattern("M/d HH:mm") }
+        jobs.forEach { job ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(job.label(), style = MaterialTheme.typography.bodyMedium)
+                    val detail = listOfNotNull(
+                        job.callTime?.format(timeFmt),
+                        job.memo?.let { "메모 있음" },
+                        if (job.attempts > 0) "시도 ${job.attempts}회" else null,
+                        job.lastError,
+                    ).joinToString(" · ")
+                    if (detail.isNotEmpty()) {
+                        Text(
+                            detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                TextButton(onClick = { onRemove(job.id) }) { Text("삭제") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onNow) { Text("지금 처리") }
+            TextButton(onClick = onClear) { Text("모두 취소") }
+        }
+    }
+}
+
+@Composable
 private fun TestSection(
     ready: Boolean,
     missing: List<String>,
@@ -615,7 +676,7 @@ private fun TestSection(
 ) {
     SectionCard(
         title = "테스트 · 진단",
-        subtitle = "실제 통화 없이, 삼성 전화 앱의 가장 최근 통화(녹음 있는 통화)를 전사해 저장합니다.",
+        subtitle = "실제 통화 없이, 삼성 전화 앱의 가장 최근 통화(녹음 있는 통화)를 대기열에 넣습니다. [예] 후 폰을 내려놓거나 [지금 처리]를 누르세요.",
     ) {
         Button(onClick = onTestPrompt, enabled = ready && botState == BotState.IDLE, modifier = Modifier.fillMaxWidth()) {
             Text("테스트 플로팅 띄우기")

@@ -26,6 +26,8 @@ import com.spectacle.calltexttrigger.core.BotStateStore
 import com.spectacle.calltexttrigger.core.CallInfo
 import com.spectacle.calltexttrigger.core.EventLog
 import com.spectacle.calltexttrigger.core.OverlayBus
+import com.spectacle.calltexttrigger.core.QueueJob
+import com.spectacle.calltexttrigger.core.TranscriptQueue
 import com.spectacle.calltexttrigger.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +40,11 @@ import java.time.LocalDateTime
 import kotlin.math.min
 
 /**
- * WindowManager 오버레이 3종을 관리한다.
+ * WindowManager 오버레이 2종을 관리한다.
  *  - 프롬프트 카드: "{상대방} 통화를 전사할까요?" + 메모 입력 + [아니오]/[예, 전사·저장]
- *  - 미니 필: 자동화 진행 상태 + [중단]
+ *    [예]는 바로 자동화를 시작하지 않고 대기열에 넣는다(폰을 쓰지 않는 틈에 TranscriptBotService가 처리).
  *  - 덤프 버튼: 현재 화면 UI 트리를 파일로 저장(키워드 보정용)
+ *  진행 상태 필은 TranscriptBotService가 접근성 오버레이로 직접 띄운다.
  *
  * 폴드 접기/펴기로 화면 폭이 바뀌면 카드 폭을 다시 계산한다.
  */
@@ -52,7 +55,6 @@ class FloatingPromptService : Service() {
     private val ui: Context by lazy { ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault_DayNight) }
 
     private var promptView: View? = null
-    private var statusView: View? = null
     private var dumpView: View? = null
     private var countdownJob: Job? = null
 
@@ -62,11 +64,6 @@ class FloatingPromptService : Service() {
         super.onCreate()
         wm = getSystemService(WindowManager::class.java)
         scope.launch { BotStateStore.state.collect(::onBotState) }
-        scope.launch {
-            BotStateStore.progress.collect { text ->
-                statusView?.findViewById<TextView>(R.id.status_text)?.text = text.ifBlank { "추출 중..." }
-            }
-        }
         scope.launch { OverlayBus.touchPassthrough.collect(::setPassthrough) }
     }
 
@@ -93,10 +90,8 @@ class FloatingPromptService : Service() {
         // 카드가 사라지는데 상태만 PROMPT_SHOWN으로 남지 않게 한다(다음 통화를 막는 원인).
         if (BotStateStore.state.value == BotState.PROMPT_SHOWN) BotStateStore.reset("prompt service destroyed")
         removeView(promptView)
-        removeView(statusView)
         removeView(dumpView)
         promptView = null
-        statusView = null
         dumpView = null
         scope.cancel()
         super.onDestroy()
@@ -105,18 +100,9 @@ class FloatingPromptService : Service() {
     // ------------------------------------------------------------------ 상태 반영
 
     private fun onBotState(state: BotState) {
-        when (state) {
-            BotState.IDLE -> {
-                removePrompt()
-                removeView(statusView)
-                statusView = null
-                stopIfEmpty()
-            }
-            BotState.PROMPT_SHOWN -> Unit
-            else -> {
-                removePrompt()
-                showStatus()
-            }
+        if (state != BotState.PROMPT_SHOWN) {
+            removePrompt()
+            stopIfEmpty()
         }
     }
 
@@ -176,7 +162,7 @@ class FloatingPromptService : Service() {
         countdownJob = scope.launch {
             val total = (BotTimings.PROMPT_TIMEOUT_MS / 1000).toInt()
             for (s in total downTo 1) {
-                countdown.text = "${s}초 뒤 자동으로 닫힘 · 메모를 쓰기 시작하면 멈춥니다"
+                countdown.text = "${s}초 뒤 닫힘 · [예]를 누르면 폰을 안 쓸 때 알아서 처리합니다"
                 delay(1_000)
             }
             if (BotStateStore.state.value == BotState.PROMPT_SHOWN) {
@@ -212,15 +198,22 @@ class FloatingPromptService : Service() {
     private fun onConfirm(memoText: String?) {
         countdownJob?.cancel()
         BotStateStore.updateMemo(memoText)
+        val call = BotStateStore.currentCall
         val bot = TranscriptBotService.instance
-        if (bot == null) {
-            toast("접근성 서비스가 꺼져 있습니다. 앱 설정에서 켜 주세요.")
-            BotStateStore.setLastResult("실패: 접근성 서비스 미연결")
-            BotStateStore.reset("no accessibility")
+        if (call == null) {
+            BotStateStore.reset("no call")
             return
         }
-        if (!BotStateStore.transition(BotState.OPEN_CALL_LOG)) return
-        if (!bot.startRun()) BotStateStore.reset("bot busy")
+        if (bot == null) {
+            // 대기열에는 넣어 둔다. 접근성 서비스가 다시 켜지면 처리된다.
+            TranscriptQueue.add(this, QueueJob.from(call))
+            toast("대기 목록에 추가했지만 접근성 서비스가 꺼져 있습니다. 앱에서 켜 주세요.")
+        } else {
+            bot.enqueue(call, call.endedAt ?: System.currentTimeMillis())
+            toast("대기 목록에 추가 · 폰을 내려놓으면 알아서 처리합니다")
+        }
+        EventLog.add(this, "전사 대기열에 추가: ${call.contactName}")
+        BotStateStore.reset("queued")
     }
 
     private fun removePrompt() {
@@ -234,26 +227,6 @@ class FloatingPromptService : Service() {
         call.contactName == CallInfo.UNKNOWN_CONTACT -> "방금 끝난 통화를 전사할까요?"
         call.durationText != null -> "${call.contactName} (${call.durationText}) 통화를 전사할까요?"
         else -> "${call.contactName} 통화를 전사할까요?"
-    }
-
-    // ------------------------------------------------------------------ 미니 필
-
-    private fun showStatus() {
-        if (statusView != null) return
-        val view = LayoutInflater.from(ui).inflate(R.layout.overlay_status, null)
-        view.findViewById<TextView>(R.id.status_text).text = BotStateStore.progress.value.ifBlank { "추출 중..." }
-        view.findViewById<Button>(R.id.status_stop).setOnClickListener {
-            BotStateStore.setLastResult("사용자가 중단함")
-            BotStateStore.reset("user stop")
-            toast("전사를 중단했습니다.")
-        }
-        // 화면 상단 가운데(전화 앱의 뒤로가기·메뉴 버튼과 겹치지 않는 위치)
-        val params = overlayParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            dp(36),
-        )
-        if (addOverlay(view, params)) statusView = view
     }
 
     // ------------------------------------------------------------------ 덤프 버튼
@@ -318,7 +291,7 @@ class FloatingPromptService : Service() {
 
     /** 제스처 탭 순간 오버레이가 터치를 가로채지 않도록 통과시킨다. */
     private fun setPassthrough(on: Boolean) {
-        listOfNotNull(promptView, statusView, dumpView).forEach { view ->
+        listOfNotNull(promptView, dumpView).forEach { view ->
             val lp = view.layoutParams as? WindowManager.LayoutParams ?: return@forEach
             lp.flags = if (on) {
                 lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -330,7 +303,7 @@ class FloatingPromptService : Service() {
     }
 
     private fun stopIfEmpty() {
-        if (promptView == null && statusView == null && dumpView == null) stopSelf()
+        if (promptView == null && dumpView == null) stopSelf()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -348,6 +321,7 @@ class FloatingPromptService : Service() {
         private const val EXTRA_DURATION = "duration"
         private const val EXTRA_AUDIO = "audio_file"
         private const val EXTRA_TEST = "is_test"
+        private const val EXTRA_END = "ended_at"
 
         fun promptIntent(context: Context, call: CallInfo): Intent =
             Intent(context, FloatingPromptService::class.java)
@@ -357,6 +331,7 @@ class FloatingPromptService : Service() {
                 .putExtra(EXTRA_DURATION, call.durationText)
                 .putExtra(EXTRA_AUDIO, call.audioFileName)
                 .putExtra(EXTRA_TEST, call.isTest)
+                .putExtra(EXTRA_END, call.endedAt ?: 0L)
 
         fun dumpIntent(context: Context): Intent =
             Intent(context, FloatingPromptService::class.java).setAction(ACTION_SHOW_DUMP)
@@ -367,6 +342,7 @@ class FloatingPromptService : Service() {
             durationText = intent.getStringExtra(EXTRA_DURATION),
             audioFileName = intent.getStringExtra(EXTRA_AUDIO),
             isTest = intent.getBooleanExtra(EXTRA_TEST, false),
+            endedAt = intent.getLongExtra(EXTRA_END, 0L).takeIf { it > 0 },
         )
     }
 }

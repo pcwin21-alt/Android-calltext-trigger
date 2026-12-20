@@ -14,16 +14,19 @@ import com.spectacle.calltexttrigger.MainActivity
 import com.spectacle.calltexttrigger.core.CallInfo
 import com.spectacle.calltexttrigger.export.ExportResult
 import com.spectacle.calltexttrigger.service.FloatingPromptService
+import com.spectacle.calltexttrigger.service.QueueActionReceiver
 
 object NotificationHelper {
 
     const val CHANNEL_MONITOR = "monitor"
     const val CHANNEL_PROMPT = "prompt"
     const val CHANNEL_RESULT = "result"
+    const val CHANNEL_QUEUE = "queue"
 
     const val ID_MONITOR = 1
     private const val ID_PROMPT = 2
     private const val ID_RESULT = 3
+    private const val ID_QUEUE = 4
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -39,6 +42,10 @@ object NotificationHelper {
                 },
                 NotificationChannel(CHANNEL_RESULT, "전사 결과", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "저장 완료, 실패, 시간 초과 알림"
+                },
+                NotificationChannel(CHANNEL_QUEUE, "전사 대기", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "폰을 쓰지 않는 틈을 기다리는 전사 대기 건수"
+                    setShowBadge(false)
                 },
             ),
         )
@@ -85,6 +92,38 @@ object NotificationHelper {
                 .setPriority(NotificationCompat.PRIORITY_HIGH),
         )
     }
+
+    /** 대기 중인 전사 건수 알림. 0이면 지운다. */
+    fun updateQueue(context: Context, count: Int) {
+        if (count <= 0) {
+            NotificationManagerCompat.from(context).cancel(ID_QUEUE)
+            return
+        }
+        val open = PendingIntent.getActivity(
+            context, 10,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        post(
+            context, ID_QUEUE,
+            NotificationCompat.Builder(context, CHANNEL_QUEUE)
+                .setSmallIcon(android.R.drawable.ic_popup_sync)
+                .setContentTitle("대기 중 전사 ${count}건")
+                .setContentText("폰을 내려놓으면 3초 카운트다운 후 처리합니다. 만지면 미룹니다.")
+                .setOngoing(true)
+                .setSilent(true)
+                .setContentIntent(open)
+                .addAction(0, "지금 처리", queueAction(context, QueueActionReceiver.ACTION_NOW, 11))
+                .addAction(0, "모두 취소", queueAction(context, QueueActionReceiver.ACTION_CLEAR, 12)),
+        )
+    }
+
+    private fun queueAction(context: Context, action: String, code: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, code,
+            Intent(context, QueueActionReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
     fun cancelPrompt(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_PROMPT)

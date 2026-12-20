@@ -2,6 +2,9 @@
 <resources>
     <string name="app_name">CallTextTrigger</string>
     <string name="accessibility_service_label">CallTextTrigger 전사 자동화</string>
-    <string name="accessibility_service_description">사용자가 플로팅 카드에서 [전사·저장]을 누른 경우에만 삼성 전화 앱의 통화 기록 화면을 열고, \'텍스트 변환\' 버튼을 눌러 전사 결과를 읽어 지정한 폴더에 파일로 저장합니다. 자동화가 진행 중이 아닐 때는 화면 내용을 읽지 않으며, 수집한 텍스트는 기기 밖으로 전송하지 않습니다.</string>
+    <string name="accessibility_service_description">플로팅 카드에서 [예]를 누른 통화만 대기열에 넣고, 사용자가 폰을 쓰지 않는 틈에 삼성 전화 앱의 통화 기록에서 \'텍스트 변환\'을 눌러 전사 결과를 지정한 폴더에 파일로 저장합니다. 대기 중에는 화면 내용을 읽지 않고 \'지금 화면을 만지고 있는지\'(클릭·스크롤 이벤트 발생 여부)만 확인합니다. 수집한 텍스트는 기기 밖으로 전송하지 않습니다.</string>
     <string name="fgs_special_use_subtype">통화 종료를 감지해 사용자가 선택한 통화만 기기 내장 전사 기능으로 텍스트 파일로 저장하도록 묻는 개인용 자동화</string>
+    <string name="status_now">지금</string>
+    <string name="status_later">미루기</string>
+    <string name="status_stop">중단</string>
 </resources>

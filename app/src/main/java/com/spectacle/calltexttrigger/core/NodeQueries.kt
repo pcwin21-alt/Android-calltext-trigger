@@ -77,18 +77,24 @@ internal fun AccessibilityNodeInfo.largestList(): AccessibilityNodeInfo? =
         .filter { it.isVisibleToUser && it.isLikelyList() }
         .maxByOrNull { val r = it.boundsOnScreen(); r.width().toLong() * r.height() }
 
-/** 목록에서 맨 위의 "실제 항목"(날짜 헤더처럼 클릭할 수 없는 줄은 건너뜀). */
-internal fun AccessibilityNodeInfo.firstEntry(minHeightPx: Int): AccessibilityNodeInfo? =
+/** 목록의 "실제 항목"들(날짜 헤더처럼 클릭할 수 없는 줄은 건너뜀), 위에서 아래 순서. */
+internal fun AccessibilityNodeInfo.entries(minHeightPx: Int): List<AccessibilityNodeInfo> =
     (0 until childCount)
         .mapNotNull { getChild(it) }
         .filter { it.isVisibleToUser }
         .sortedBy { it.boundsOnScreen().top }
-        .firstOrNull { item ->
+        .filter { item ->
             val nodes = item.descendants(100)
             item.boundsOnScreen().height() >= minHeightPx &&
                 nodes.any { it.isClickable } &&
                 nodes.any { it.textOnly() != null }
         }
+
+internal fun AccessibilityNodeInfo.firstEntry(minHeightPx: Int): AccessibilityNodeInfo? = entries(minHeightPx).firstOrNull()
+
+/** 항목 안의 모든 글자(text와 설명)를 한 줄로. */
+internal fun AccessibilityNodeInfo.allText(): String =
+    descendants(200).mapNotNull { it.label() }.joinToString(" ")
 
 private val DANGEROUS_EXACT = setOf(
     "통화", "전화", "발신", "통화하기", "전화하기", "음성 통화", "영상 통화", "전화 걸기",

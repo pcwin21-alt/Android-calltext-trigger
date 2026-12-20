@@ -9,10 +9,11 @@
     - flagReportViewIds: 디버그 덤프에서 viewIdResourceName을 보기 위해 필요
     - flagRetrieveInteractiveWindows: 플로팅 오버레이가 떠 있어도 전화 앱 창을 탐색하기 위해 필요
     - flagIncludeNotImportantViews: 일부 대화 버블 TextView가 "중요하지 않음"으로 표시되는 경우 대비
+    - typeViewClicked/Scrolled/TextChanged: 내용은 읽지 않고 "사용자가 지금 폰을 쓰고 있는지"만 판단(양보형 처리)
     - canPerformGestures: 버튼 노드가 clickable=false일 때 좌표 탭(dispatchGesture) 폴백용
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged|typeViewClicked|typeViewLongClicked|typeViewScrolled|typeViewTextChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canPerformGestures="true"

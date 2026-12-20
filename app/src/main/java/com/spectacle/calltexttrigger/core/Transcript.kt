@@ -15,7 +15,10 @@ data class TranscriptLine(
     val label: String? = null,
 )
 
-enum class FailKind { NOT_FOUND, TIMEOUT, LEFT, ERROR }
+/**
+ * YIELD: 사용자가 화면을 만지거나 다른 앱으로 가서 양보함(실패 아님, 다음 틈에 재시도).
+ */
+enum class FailKind { NOT_FOUND, TIMEOUT, LEFT, YIELD, ERROR }
 
 class AutomationException(val kind: FailKind, message: String) : Exception(message)
 
@@ -57,4 +60,43 @@ object TranscriptLogic {
         }
         return acc + page
     }
+}
+
+/**
+ * 통화 기록 목록에서 대기 중인 통화를 찾는 규칙.
+ * 이름(또는 번호)이 맞으면 2점, 표시 시각이 맞으면 1점.
+ */
+object CallEntryMatcher {
+
+    data class Score(val name: Boolean, val time: Boolean) {
+        val value: Int get() = (if (name) 2 else 0) + (if (time) 1 else 0)
+    }
+
+    private fun digits(text: String) = text.filter { it.isDigit() }
+
+    fun nameMatches(entryText: String, name: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        if (entryText.contains(name)) return true
+        val d = digits(name)
+        return d.length >= 7 && digits(entryText).contains(d)
+    }
+
+    /** 통화 시작 시각 기준 앞뒤 몇 분의 "4:46", "16:46" 표기. */
+    fun timeKeys(time: java.time.LocalDateTime?, spreadMinutes: Long = 2): Set<String> {
+        if (time == null) return emptySet()
+        val keys = mutableSetOf<String>()
+        for (delta in -spreadMinutes..spreadMinutes) {
+            val t = time.plusMinutes(delta)
+            val h12 = if (t.hour % 12 == 0) 12 else t.hour % 12
+            keys += "%d:%02d".format(h12, t.minute)
+            keys += "%02d:%02d".format(t.hour, t.minute)
+        }
+        return keys
+    }
+
+    fun timeMatches(entryText: String, keys: Set<String>): Boolean =
+        keys.any { key -> Regex("""(?<!\d)${Regex.escape(key)}(?!\d)""").containsMatchIn(entryText) }
+
+    fun score(entryText: String, name: String?, keys: Set<String>) =
+        Score(nameMatches(entryText, name), timeMatches(entryText, keys))
 }
