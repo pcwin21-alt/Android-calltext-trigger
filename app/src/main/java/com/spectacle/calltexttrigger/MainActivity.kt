@@ -116,6 +116,9 @@ private fun MainScreen() {
     val settings by prefs.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val appVersion = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
 
     var permsRaw by remember { mutableStateOf(PermissionChecker.snapshot(context)) }
     val a11yConnected by TranscriptBotService.connected.collectAsStateWithLifecycle()
@@ -177,7 +180,7 @@ private fun MainScreen() {
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("CallTextTrigger") }) },
+        topBar = { TopAppBar(title = { Text("CallTextTrigger $appVersion") }) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
         LazyColumn(
@@ -190,6 +193,10 @@ private fun MainScreen() {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { ReadinessHeader(perms, folder) }
+
+            item {
+                EventSection(events = events, onClear = { EventLog.clear(context) })
+            }
 
             item {
                 PermissionSection(
@@ -254,10 +261,6 @@ private fun MainScreen() {
                         notify(if (on) "통화 종료 감지를 켰습니다." else "통화 종료 감지를 껐습니다.")
                     },
                 )
-            }
-
-            item {
-                EventSection(events = events, onClear = { EventLog.clear(context) })
             }
 
             item {
