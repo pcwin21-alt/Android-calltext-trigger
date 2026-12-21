@@ -120,6 +120,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
     @Volatile private var lastMotion = 0L
     @Volatile private var gestureUntil = 0L
     @Volatile private var forceNow = false
+    /** [지금 처리] 일괄 모드: 대기열이 빌 때까지 쉬는 틈을 기다리지 않고 연달아 처리한다. 만지면 풀린다. */
+    @Volatile private var batchMode = false
     private var countdownSignal: CompletableDeferred<CountdownResult>? = null
 
     private var pillView: View? = null
@@ -237,6 +239,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         if (jobs.isEmpty()) return
         jobs.forEach { if (it.nextAttemptAt > System.currentTimeMillis()) TranscriptQueue.update(this, it.copy(nextAttemptAt = 0)) }
         forceNow = true
+        batchMode = true
+        EventLog.add(this, "일괄 처리 시작: ${jobs.size}건")
         performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
         ensureScheduler()
     }
@@ -266,11 +270,14 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             while (isActive && TranscriptQueue.jobs.value.isNotEmpty()) {
                 delay(TICK_MS)
                 if (runJob?.isActive == true || blockedReason() != null) continue
-                val job = TranscriptQueue.nextReady(this@TranscriptBotService) ?: continue
+                val job = TranscriptQueue.nextReady(this@TranscriptBotService)
+                if (job == null) {
+                    endBatch()
+                    continue
+                }
                 runCycle(job)
             }
-            forceNow = false
-            removePill()
+            endBatch()
         }
     }
 
@@ -285,7 +292,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             BotStateStore.state.value != BotState.IDLE -> "다른 작업 중"
             isInCall() -> "통화 중"
             AppPreferences.get(this).current.saveFolderUri == null -> "저장 폴더 없음"
-            forceNow -> null
+            forceNow || batchMode -> null
             now - lastUserActivity < IDLE_MS -> "사용 중"
             sensorOn && now - lastMotion < IDLE_MS -> "움직이는 중"
             // 가속도 센서가 없으면 터치 기준만 쓰되 더 오래 기다린다.
@@ -300,17 +307,26 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         return runCatching { getSystemService(TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
     }
 
+    private fun endBatch() {
+        if (batchMode) EventLog.add(this, "일괄 처리 끝 (남은 대기 ${TranscriptQueue.jobs.value.size}건)")
+        batchMode = false
+        forceNow = false
+        removePill()
+    }
+
     private suspend fun runCycle(job: QueueJob) {
-        val forced = forceNow
+        val forced = forceNow || batchMode
         forceNow = false
         when (countdown(job, if (forced) 1 else COUNTDOWN_SECONDS)) {
             CountdownResult.DEFER_TOUCH -> {
+                batchMode = false
                 removePill()
                 markActivity()
                 EventLog.add(this, "전사 대기: 화면을 만져서 미룸")
                 return
             }
             CountdownResult.DEFER_LATER -> {
+                batchMode = false
                 removePill()
                 markActivity()
                 deferAll(LATER_MS)
@@ -328,7 +344,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         val child = scope.launch { runAndRecord(job, settings) }
         runJob = child
         child.join()
-        removePill()
+        // 일괄 모드에서는 필을 남겨 화면이 꺼지지 않게 하고 바로 다음 건으로 넘어간다.
+        if (!batchMode) removePill()
         markActivity()
     }
 
@@ -337,6 +354,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             EventLog.add(this, "전사 시작: ${job.label()}")
             val outcome = runAutomation(settings, job)
             TranscriptQueue.remove(this, job.id)
+            job.audioFileName?.let { TranscriptQueue.markDone(this, it) }
             NotificationHelper.notifySuccess(this, outcome.export, outcome.lineCount)
             toast("저장 완료: ${outcome.export.displayName}")
             BotStateStore.setLastResult("성공: ${outcome.export.displayName} (${outcome.lineCount}줄)")
@@ -368,6 +386,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         if (!job.isActive) return
         yieldReason = reason
         yieldDelay = delayMs
+        batchMode = false
         job.cancel(CancellationException(reason))
     }
 
@@ -411,7 +430,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             val activityAtStart = lastUserActivity
             for (s in seconds downTo 1) {
                 if (lastUserActivity != activityAtStart) return CountdownResult.DEFER_TOUCH
-                setPillText("${s}초 후 전사: ${job.label()}$more · 화면을 만지면 미룹니다")
+                val head = if (batchMode) "일괄 처리 · " else ""
+                setPillText("$head${s}초 후 전사: ${job.label()}$more · 화면을 만지면 미룹니다")
                 val result = withTimeoutOrNull(1_000) { signal.await() }
                 if (result != null) return result
             }
@@ -642,7 +662,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
     /**
      * 대기열 작업에 해당하는 통화 기록 항목을 찾는다. 엉뚱한 통화를 저장하지 않는 것이 우선.
      *  - 테스트: 첫 항목
-     *  - 이름을 아는 통화: 이름이 맞는 항목(시간까지 맞으면 우선)
+     *  - 이름을 아는 통화: 이름과 시간이 모두 맞는 항목. 이름만 맞는 항목은 "가장 최근 통화"일 때만
+     *    (같은 사람과의 예전 통화를 잘못 고르지 않기 위해)
      *  - 이름을 모르는 통화: 시간이 맞는 항목, 없으면 "가장 최근 통화"일 때만 첫 항목
      */
     private suspend fun findEntry(job: QueueJob, allowed: Set<String>): AccessibilityNodeInfo {
@@ -653,6 +674,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         }
         val keys = CallEntryMatcher.timeKeys(job.callTime)
         val name = job.contactName.takeIf { job.hasKnownName }
+        val latest = TranscriptQueue.isLatestCall(this, job)
         var firstOnTop: AccessibilityNodeInfo? = null
         for (page in 0 until ENTRY_PAGES) {
             val list = appRoot(allowed)?.largestList() ?: break
@@ -660,7 +682,8 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             if (page == 0) firstOnTop = entries.firstOrNull()
             val scored = entries.map { it to CallEntryMatcher.score(it.allText(), name, keys) }
             val best = if (name != null) {
-                scored.filter { it.second.name }.maxByOrNull { it.second.value }?.first
+                scored.firstOrNull { it.second.name && it.second.time }?.first
+                    ?: scored.firstOrNull { it.second.name }?.first?.takeIf { latest && page == 0 }
             } else {
                 scored.firstOrNull { it.second.time }?.first
             }
@@ -668,7 +691,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
             if (!list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
             delay(BotTimings.SCROLL_SETTLE_MS)
         }
-        if (name == null && TranscriptQueue.isLatestCall(this, job)) {
+        if (name == null && latest) {
             // 스크롤했으면 다시 맨 위로
             appRoot(allowed)?.largestList()?.let { l ->
                 var n = 0
@@ -891,7 +914,7 @@ class TranscriptBotService : AccessibilityService(), SensorEventListener {
         private const val SAMSUNG_DIALER = "com.samsung.android.dialer"
         private const val GUARD_INTERVAL_MS = 500L
         private const val MAX_PAGES = 300
-        private const val ENTRY_PAGES = 5
+        private const val ENTRY_PAGES = 20
 
         private const val TICK_MS = 2_000L
         /** 이 시간 동안 터치·움직임이 없어야 시작한다. */

@@ -95,6 +95,8 @@ object TranscriptQueue {
     private const val FILE = "calltexttrigger_queue"
     private const val KEY_JOBS = "jobs"
     private const val KEY_LAST_CALL_END = "last_call_end"
+    private const val KEY_DONE = "done_audio"
+    private const val DONE_LIMIT = 500
 
     private val _jobs = MutableStateFlow<List<QueueJob>>(emptyList())
     val jobs: StateFlow<List<QueueJob>> = _jobs.asStateFlow()
@@ -137,8 +139,19 @@ object TranscriptQueue {
         prefs(context).edit().putLong(KEY_LAST_CALL_END, at).apply()
     }
 
+    /** 저장에 성공한 녹음 파일 이름들(예전 통화 고르기 화면에서 "저장됨" 표시용). */
+    fun doneAudio(context: Context): Set<String> =
+        prefs(context).getString(KEY_DONE, null)?.split('\n')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun markDone(context: Context, audioFileName: String) {
+        val list = (prefs(context).getString(KEY_DONE, null)?.split('\n')?.filter { it.isNotEmpty() } ?: emptyList())
+            .filterNot { it == audioFileName } + audioFileName
+        prefs(context).edit().putString(KEY_DONE, list.takeLast(DONE_LIMIT).joinToString("\n")).apply()
+    }
+
     fun isLatestCall(context: Context, job: QueueJob): Boolean =
-        job.callEndAt >= prefs(context).getLong(KEY_LAST_CALL_END, 0L) - 1_000
+        job.callEndAt >= prefs(context).getLong(KEY_LAST_CALL_END, 0L) - 30_000
 
     private fun _jobsLoaded(context: Context): List<QueueJob> {
         load(context)

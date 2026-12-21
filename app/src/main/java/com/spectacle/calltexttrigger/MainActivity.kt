@@ -183,6 +183,12 @@ private fun MainScreen() {
             .onFailure { notify("폴더 권한을 유지하지 못했습니다: ${it.message}") }
     }
 
+    var showPicker by rememberSaveable { mutableStateOf(false) }
+    if (showPicker) {
+        RecordingPickerScreen(onClose = { showPicker = false }, onMessage = ::notify)
+        return
+    }
+
     Scaffold(
         topBar = { TopAppBar(title = { Text("CallTextTrigger $appVersion") }) },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -211,6 +217,7 @@ private fun MainScreen() {
                         if (bot == null) notify("접근성 서비스가 꺼져 있습니다.") else bot.processNow()
                     },
                     onClear = { TranscriptQueue.clear(context) },
+                    onPick = { showPicker = true },
                 )
             }
 
@@ -625,12 +632,16 @@ private fun QueueSection(
     onRemove: (String) -> Unit,
     onNow: () -> Unit,
     onClear: () -> Unit,
+    onPick: () -> Unit,
 ) {
     SectionCard(
         title = "전사 대기 (${jobs.size}건)",
         subtitle = "[예]를 누른 통화는 여기 쌓였다가, 화면이 켜져 있고 5초 이상 폰을 만지거나 움직이지 않을 때 " +
             "3초 카운트다운 후 처리됩니다. 카운트다운·처리 중에 화면을 만지면 바로 멈추고 나중에 다시 합니다.",
     ) {
+        OutlinedButton(onClick = onPick, modifier = Modifier.fillMaxWidth()) {
+            Text("예전 통화 고르기 (여러 건 한 번에)")
+        }
         if (jobs.isEmpty()) {
             Text("대기 중인 통화가 없습니다.", style = MaterialTheme.typography.bodySmall)
             return@SectionCard

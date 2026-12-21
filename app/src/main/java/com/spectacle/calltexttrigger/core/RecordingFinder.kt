@@ -11,7 +11,42 @@ object RecordingFinder {
 
     private const val TAG = "RecordingFinder"
 
-    data class Recording(val displayName: String, val relativePath: String, val durationMs: Long)
+    data class Recording(
+        val displayName: String,
+        val relativePath: String,
+        val durationMs: Long,
+        /** 파일이 마지막으로 수정된 시각(ms). 통화 종료 시각에 가깝다. */
+        val modifiedAt: Long = 0,
+    )
+
+    /** 최근 [days]일 동안의 통화 녹음 파일, 최신순. 예전 통화 고르기 화면용. */
+    fun listRecent(context: Context, days: Int = 60, limit: Int = 300): List<Recording> {
+        val sinceSec = System.currentTimeMillis() / 1000 - days * 86_400L
+        val projection = arrayOf(
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.DURATION,
+        )
+        val selection = "(${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?) " +
+            "AND ${MediaStore.Audio.Media.DATE_MODIFIED} >= ?"
+        val args = arrayOf("%Recordings/Call%", "Call/%", sinceSec.toString())
+        val sort = "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
+        val out = mutableListOf<Recording>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection, selection, args, sort,
+            )?.use { c ->
+                while (c.moveToNext() && out.size < limit) {
+                    val name = c.getString(0) ?: continue
+                    out += Recording(name, c.getString(1).orEmpty(), c.getLong(3), c.getLong(2) * 1000)
+                }
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "오디오 읽기 권한 없음", e)
+        }
+        return out
+    }
 
     /**
      * @param callStartMillis OFFHOOK이 된 시각. 녹음 파일이 통화 시작 시점에 만들어지는 경우에도 놓치지 않도록
